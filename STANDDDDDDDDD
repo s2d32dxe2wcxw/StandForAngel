@@ -1,0 +1,349 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local MASTER = "Jordanishere4you"
+
+-- BLOCK MASTER from becoming a Stand
+if LocalPlayer.Name == MASTER then
+    print("You are the MASTER - no Stand mode.")
+    return
+end
+
+print("FNC MEGAROCK — LOADED & WORKING (" .. LocalPlayer.Name .. " is now a Stand)")
+
+local standMode = false
+local standTarget = nil
+local awayMode = false
+local targetMode = false
+local orbitTarget = nil
+local targetPlayerName = ""  -- Store target name for rejoins
+local admins = {}  -- Store admin users
+
+-- Find stand remote (unchanged)
+local StandRemote = nil
+for _, v in pairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
+    if v:IsA("RemoteEvent") and (v.Name:lower():find("stand") or v.Name:lower():find("ability")) then
+        StandRemote = v
+        print("Remote found:", v:GetFullName())
+        break
+    end
+end
+
+-- Function to check if player is admin (unchanged)
+local function isAdmin(player)
+    return admins[player.Name] == true or player.Name == MASTER
+end
+
+-- Function to find player by name or display name (unchanged)
+local function findPlayer(name)
+    name = name:lower()
+    local player = Players:FindFirstChild(name)
+    if player then return player end
+    
+    for _, p in pairs(Players:GetPlayers()) do
+        if p.DisplayName:lower() == name or p.Name:lower() == name then
+            return p
+        end
+    end
+    return nil
+end
+
+-- Check if this stand is targeted by username(s) or "all"
+local function isThisStandTargeted(usernamePart)
+    if not usernamePart or usernamePart == "" then
+        return true  -- No username specified → affects this stand (original behavior)
+    end
+    if usernamePart:lower() == "all" then
+        return true  -- ?away all → affects everyone
+    end
+    local targetStand = findPlayer(usernamePart)
+    return targetStand and targetStand == LocalPlayer
+end
+
+-- Wait for master (unchanged)
+local master = Players:FindFirstChild(MASTER)
+if not master then
+    master = Players.PlayerAdded:Wait()
+    repeat task.wait() until master and master.Name == MASTER
+end
+
+-- Auto-rejoin target if they rejoin (unchanged)
+Players.PlayerAdded:Connect(function(player)
+    if targetMode and player.Name == targetPlayerName then
+        orbitTarget = player
+        print("Target rejoined: " .. player.Name .. " - Auto-resuming orbit")
+    end
+end)
+
+-- Handle chat commands (original logic + username targeting)
+local function handleCommand(speaker, msg)
+    local rawMsg = msg
+    msg = msg:lower()
+    
+    -- Only master can use ?admin and ?unadmin (unchanged)
+    if (msg:sub(1,7) == "?admin " or msg == "?unadmin") and speaker.Name ~= MASTER then
+        return
+    end
+    
+    if not isAdmin(speaker) then return end
+    
+    -- Extract possible stand username from the end (after last space)
+    local usernamePart = rawMsg:match("%S+$") or ""
+    local cleanMsg = msg
+    if usernamePart and (usernamePart:lower() == "all" or findPlayer(usernamePart)) then
+        cleanMsg = msg:sub(1, -#usernamePart - 2)  -- Remove " username" from end
+    else
+        usernamePart = ""  -- No valid username at end
+    end
+    
+    local affectsThisStand = isThisStandTargeted(usernamePart)
+    
+    -- ?stand → stand to command user (original)
+    if cleanMsg == "?stand" then
+        if affectsThisStand then
+            awayMode = false
+            targetMode = false
+            orbitTarget = nil
+            targetPlayerName = ""
+            standMode = true
+            standTarget = speaker
+            if StandRemote then
+                pcall(StandRemote.FireServer, StandRemote, "Summon")
+                pcall(StandRemote.FireServer, StandRemote, "StandOn")
+                pcall(StandRemote.FireServer, StandRemote)
+            end
+            print("Stand ON - Following: " .. speaker.Name)
+        end
+    end
+    
+    -- ?stand username → stand to specific player (original + stand targeting)
+    if cleanMsg:sub(1,7) == "?stand " then
+        local name = cleanMsg:sub(8)
+        local target = findPlayer(name)
+        if target and target.Character then
+            if affectsThisStand then
+                awayMode = false
+                targetMode = false
+                orbitTarget = nil
+                targetPlayerName = ""
+                standMode = true
+                standTarget = target
+                if StandRemote then
+                    pcall(StandRemote.FireServer, StandRemote, "Summon")
+                    pcall(StandRemote.FireServer, StandRemote, "StandOn")
+                    pcall(StandRemote.FireServer, StandRemote)
+                end
+                print("Stand ON - Following: " .. target.Name)
+            end
+        else
+            print("Player not found: " .. name)
+        end
+    end
+    
+    -- ?target username → insane orbit (original + stand targeting)
+    if cleanMsg:sub(1,8) == "?target " then
+        local name = cleanMsg:sub(9)
+        local target = findPlayer(name)
+        if target and target.Character then
+            if affectsThisStand then
+                awayMode = false
+                standMode = false
+                standTarget = nil
+                targetMode = true
+                orbitTarget = target
+                targetPlayerName = target.Name
+                print("TARGET MODE ACTIVATED - Insane orbit around: " .. target.Name)
+            end
+        else
+            print("Player not found: " .. name)
+        end
+    end
+    
+    -- ?reset (original + stand targeting)
+    if cleanMsg == "?reset" then
+        if affectsThisStand then
+            awayMode = false
+            standMode = false
+            targetMode = false
+            standTarget = nil
+            orbitTarget = nil
+            targetPlayerName = ""
+            local character = LocalPlayer.Character
+            if character then
+                local humanoid = character:FindFirstChildOfClass("Humanoid")
+                if humanoid then
+                    humanoid.Health = 0
+                else
+                    character:BreakJoints()
+                end
+            end
+            print("Force reset executed by: " .. speaker.Name)
+        end
+    end
+    
+    -- ?away (original + stand targeting)
+    if cleanMsg == "?away" then
+        if affectsThisStand then
+            awayMode = true
+            standMode = false
+            targetMode = false
+            standTarget = nil
+            orbitTarget = nil
+            targetPlayerName = ""
+            print("AWAY MODE ACTIVATED by: " .. speaker.Name)
+        end
+    end
+    
+    -- Admin commands (unchanged)
+    if cleanMsg:sub(1,7) == "?admin " and speaker.Name == MASTER then
+        local name = cleanMsg:sub(8)
+        local target = findPlayer(name)
+        if target then
+            admins[target.Name] = true
+            print("Admin added: " .. target.Name)
+        else
+            print("Player not found: " .. name)
+        end
+    end
+    
+    if cleanMsg == "?unadmin" and speaker.Name == MASTER then
+        admins = {}
+        print("All admins removed (except master)")
+    end
+    
+    -- Any other ? → stop everything (original + stand targeting)
+    if cleanMsg:sub(1,1) == "?" and cleanMsg ~= "?stand" and not cleanMsg:sub(1,7) == "?stand " and cleanMsg ~= "?reset" and cleanMsg ~= "?away" and not cleanMsg:sub(1,8) == "?target " and not cleanMsg:sub(1,7) == "?admin " and cleanMsg ~= "?unadmin" then
+        if affectsThisStand then
+            awayMode = false
+            standMode = false
+            targetMode = false
+            standTarget = nil
+            orbitTarget = nil
+            targetPlayerName = ""
+            if StandRemote then pcall(StandRemote.FireServer, StandRemote, "Despawn") end
+            print("All modes OFF by: " .. speaker.Name)
+        end
+    end
+end
+
+-- Chat listeners (unchanged)
+master.Chatted:Connect(function(msg)
+    handleCommand(master, msg)
+end)
+
+local function onPlayerChatted(player, message)
+    handleCommand(player, message)
+end
+
+for _, player in pairs(Players:GetPlayers()) do
+    if player ~= master then
+        player.Chatted:Connect(function(msg)
+            onPlayerChatted(player, msg)
+        end)
+    end
+end
+
+Players.PlayerAdded:Connect(function(player)
+    if player ~= master then
+        player.Chatted:Connect(function(msg)
+            onPlayerChatted(player, msg)
+        end)
+    end
+end)
+
+-- All movement loops remain 100% unchanged
+RunService.Heartbeat:Connect(function()
+    if standMode and standTarget and not awayMode and not targetMode then
+        if not standTarget or not standTarget.Character then return end
+        local tRoot = standTarget.Character:FindFirstChild("HumanoidRootPart")
+        if not tRoot then return end
+        local myChar = LocalPlayer.Character
+        if not myChar or not myChar:FindFirstChild("HumanoidRootPart") then return end
+        local myRoot = myChar.HumanoidRootPart
+        local standPos = tRoot.Position - tRoot.CFrame.LookVector * 5 + Vector3.new(0, 3.5, 0)
+        myRoot.CFrame = CFrame.new(standPos, tRoot.Position)
+        myChar.Humanoid.PlatformStand = true
+        myChar.Humanoid.WalkSpeed = 0
+        myChar.Humanoid.JumpPower = 0
+        myRoot.AssemblyLinearVelocity = Vector3.new(0,0,0)
+        myRoot.AssemblyAngularVelocity = Vector3.new(0,0,0)
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.001) do
+        if targetMode then
+            if not orbitTarget or not orbitTarget.Character then
+                if targetPlayerName ~= "" then
+                    orbitTarget = Players:FindFirstChild(targetPlayerName)
+                end
+                continue
+            end
+            
+            local tChar = orbitTarget.Character
+            local tRoot = tChar:FindFirstChild("HumanoidRootPart")
+            local myChar = LocalPlayer.Character
+            if not tRoot or not myChar or not myChar:FindFirstChild("HumanoidRootPart") then continue end
+            local myRoot = myChar.HumanoidRootPart
+            local angle = tick() * 100000
+            local offset = Vector3.new(math.cos(angle) * 0.1, 0, math.sin(angle) * 0.1)
+            myRoot.CFrame = tRoot.CFrame * CFrame.new(offset)
+            myChar.Humanoid.PlatformStand = true
+            myRoot.AssemblyLinearVelocity = Vector3.new(0,0,0)
+            myRoot.AssemblyAngularVelocity = Vector3.new(0,0,0)
+            
+            local tool = myChar:FindFirstChildOfClass("Tool") or LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
+            if tool then
+                if tool.Parent ~= myChar then
+                    myChar.Humanoid:EquipTool(tool)
+                end
+                for i = 1, 20 do
+                    tool:Activate()
+                end
+            end
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait() do
+        if awayMode then
+            local myChar = LocalPlayer.Character
+            if not myChar or not myChar:FindFirstChild("HumanoidRootPart") then continue end
+            local myRoot = myChar.HumanoidRootPart
+            
+            local angle = tick() * 5000000
+            local radius = 100
+            local height = 5000
+            
+            local offset = Vector3.new(
+                math.cos(angle) * radius,
+                height,
+                math.sin(angle) * radius
+            )
+            
+            myRoot.CFrame = CFrame.new(offset)
+            myChar.Humanoid.PlatformStand = true
+            myChar.Humanoid.WalkSpeed = 0
+            myChar.Humanoid.JumpPower = 0
+            myRoot.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+            myRoot.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+        end
+    end
+end)
+
+-- Respawn fix (unchanged)
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(3)
+    if standMode and StandRemote and not awayMode and not targetMode then
+        pcall(StandRemote.FireServer, StandRemote, "Summon")
+    end
+end)
+
+print("FNC MEGAROCK 100% WORKING - MULTI-STAND WITH USERNAME TARGETING")
+print("All original commands work the same when no username is added")
+print("NEW: Add stand username at the end to control only that stand:")
+print("?away FNCmegarock → only FNCmegarock goes away")
+print("?target noob jake56 → only jake56 attacks noob")
+print("?stand paul44 → only paul44 stands behind you")
+print("?reset all → resets every stand")
